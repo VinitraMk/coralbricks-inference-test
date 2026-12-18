@@ -50,13 +50,12 @@ After SSHing into a fresh pod and cloning this repository into `/workspace/coral
 cd /workspace/coralbricks-inference-test
 chmod +x scripts/setup/*.sh
 
-# Step 1: Validate GPU, NVLink (NV#), disk space, env vars, and HF CDN speed (~15s)
+# Step 1: Validate GPU, NVLink (NV#), disk space, env vars, and HF CDN
 ./setup/preflight_hw_check.sh
 
-# Step 2: Create isolated Python 3.12 venv on local SSD (/opt/vllm-env) & verify vLLM (~1-4m)
+# Step 2: Create isolated Python 3.12 venv on local SSD (/opt/vllm-env) & verify vLLM
 ./setup/install_deps.sh
-# Optional: pin exact version via VLLM_VERSION=0.x.y ./scripts/setup/01_install_env.sh
 
-# Step 3: Pull BF16 + FP8 checkpoints into /workspace/hf_cache (~5-6m on 100+ MB/s links)
-./setup/download_weights.sh all
+# Step 3: Pull FP8 checkpoints into /workspace/hf_cache
+./setup/download_weights.sh Qwen/Qwen3.5-122B-A10B-FP8
 
