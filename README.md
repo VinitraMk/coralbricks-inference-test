@@ -7,7 +7,7 @@ Latency and throughput benchmarking and optimization of a 50B+ MoE model on agen
 - **Hardware:** `2x NVIDIA H200 SXM` (RunPod)
 - **Engine:** `vLLM`
 - **Dataset:** `nebius/SWE-rebench-openhands-trajectories`
-  - **Single-turn cold mix (`data/openhands_cold_mix.jsonl`):** A mix of short early-turn and long later-turn coding prompts used to establish a cold baseline and evaluate engine, batching, and decoding optimizations.
+  - **Single-turn cold mix (`data/openhands_cold_mix.jsonl`):** A mix of short early-turn and long later-turn coding prompts used to establish a cold baseline and evaluate engine, batching, etc.
   - **Multi-turn (`data/multi_turn/`):** Sequential 4-turn coding conversations replayed turn by turn to evaluate Prefix Caching as context grows.
 
 See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for environment setup and reproduction steps.
@@ -16,7 +16,7 @@ See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for envi
 
 Source: **`nebius/SWE-rebench-openhands-trajectories`** — recorded multi-turn OpenHands agent sessions solving real GitHub issues (`system` → `user` → `assistant` + `tool_calls` → `tool` output → ...).
 
-Trajectories are extracted into JSONL (`{"prompt": "..."}`) for `vllm bench serve` across two workloads:
+Trajectories are extracted into JSONL format (`{"prompt": "..."}`) for `vllm bench serve` across two workloads:
 
 ```text
           nebius/SWE-rebench-openhands-trajectories (trajectories.parquet)
@@ -56,7 +56,7 @@ Trajectories are extracted into JSONL (`{"prompt": "..."}`) for `vllm bench serv
 +-------------------------------------------------------------------+
 | Exp 0 — Baseline                                                  |
 | What:    Pure TP=2, default chunking (8192), APC off              |
-| Verdict: Clean to C=16; C=32 ITL P95 spikes 11x (10.9 -> 121 ms)  |
+| Verdict: Clean to C=16; C=32 ITL_P95 spikes 11x (10.9 -> 121 ms)  |
 +-------------------------------------------------------------------+
                  |                                 |
                  v                                 v
@@ -71,7 +71,7 @@ Trajectories are extracted into JSONL (`{"prompt": "..."}`) for `vllm bench serv
 +-------------------------------------------------------------------+
 | Exp 2b — Chunk 16384                      [BEST SMOOTH STREAMING] |
 | What:    Larger prefill chunk budget (16384)                      |
-| Verdict: C=32 ITL P95 cut 8.1x (121 -> 14.9 ms), +6% tok/s        |
+| Verdict: C=32 ITL_P95 cut 8.1x (121 -> 14.9 ms), +6% Out tok/s    |
 +-------------------------------------------------------------------+
                                   |
                                   v
@@ -79,7 +79,7 @@ Trajectories are extracted into JSONL (`{"prompt": "..."}`) for `vllm bench serv
 | Exp 3a / 3b — MTP Speculative Decoding (k=2 -> k=4) [BEST SPEED]  |
 | What:    Native MTP drafting on top of Chunk 16384                |
 | Verdict: TPOT -30% (C=32) to -52% (C=1),                          |
-| C=32 tok/s +31%; burstier ITL P95                                 |
+| C=32 Out tok/s +31%; burstier ITL_P95                             |
 +-------------------------------------------------------------------+
 
 ```
@@ -90,29 +90,31 @@ Trajectories are extracted into JSONL (`{"prompt": "..."}`) for `vllm bench serv
 +-------------------------------------------------------------------+
 | Exp 0 — Baseline                                                  |
 | What:    Pure TP=2, default chunking (8192)                       |
-| Verdict: Compute-bound (~28k tot tok/s): 1326 tok/s, TTFT 6.35s   |
+| Verdict: Compute-bound (~28k tot tok/s): 1326 Out tok/s,          |
+|                        TTFT 6.35s                                 |
 +-------------------------------------------------------------------+
                  |                                 |
                  v                                 v
 +----------------------------------+  +----------------------------------+
 | Exp 1 — EP=2          [DROPPED]  |  | Exp 2 — Chunk 2048    [DROPPED]  |
 | What:    Expert Parallelism      |  | What:    Smaller prefill chunks  |
-| Verdict: -9% tok/s, worse TTFT   |  | Verdict: ITL -34%, but -47%      |
-|          and ITL across board    |  |          tok/s & 2.5x TTFT       |
+| Verdict: -9% tok/s, worse TTFT   |  | Verdict: ITL -34%, -47% Out tok/s|
+|          and ITL across board    |  |                 & 2.5x TTFT      |
 +----------------------------------+  +----------------------------------+
                  |
                  v
 +-------------------------------------------------------------------+
 | Exp 2b — Chunk 16384                                              |
 | What:    Larger prefill chunk budget (16384)                      |
-| Verdict: +4% tok/s, -12% TTFT P95, -21% ITL P95 (still saturated) |
+| Verdict: +4% Out tok/s, -12% TTFT_P95,                            |
+|           -21% ITL_P95 (still saturated)                          |
 +-------------------------------------------------------------------+
                                   |
                                   v
 +-------------------------------------------------------------------+
 | Exp 3a / 3b — MTP Speculative Decoding (k=2 -> k=4)               |
 | What:    Native MTP drafting on top of Chunk 16384                |
-| Verdict: +27% tok/s (1683), -30% TPOT; plateau past k=4 (+2.2%)   |
+| Verdict: +27% tok/s (1683), -30% TPOT                             |
 +-------------------------------------------------------------------+
 ```
 
@@ -170,5 +172,5 @@ vllm serve Qwen/Qwen3.5-122B-A10B-FP8 \
 
 ### Key Production Lookouts
 - **Spot cold-start overhead:** First-boot JIT compilation (`DeepGEMM`) and loading weights over network storage slow down Spot recovery; pre-bake AOT/JIT caches into the deployment image and stream weights from local NVMe (`fastsafetensors` for ex).
-- **Scaling & routing:** Scaling past `C = 16` across multiple `2x H200` replicas requires session-sticky / prefix-aware routing to keep caches warm (with Prefill-Decode disaggregation as a longer-term step for heavy concurrency bursts).
+- **Scaling & routing:** Scaling past `C = 16` across multiple `2x H200` replicas requires prefix-aware routing to keep caches warm (with Prefill-Decode disaggregation as a longer-term step for heavy concurrency bursts; Will require `4x H200`).
 - **Guardrails & monitoring:** Keep `--max-model-len` bounded so runaway agent loops don't starve KV cache, and alerts should be placed on vLLM KV usage, preemption, and cache-hit metrics.
