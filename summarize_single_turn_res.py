@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Aggregate single-turn `vllm bench serve` JSONs into logs/<log_stem>.md."""
+"""Summarize single-turn `vllm bench serve` JSONs into logs/<log_stem>.md."""
 import argparse
 import glob
 import json
@@ -28,6 +27,7 @@ def main():
     first = json.load(open(files[0]))
     model = first.get("model_id", "Qwen/Qwen3.5-122B-A10B-FP8")
 
+    # Construct the main table of results for all C
     lines = [
         f"# {stem}",
         "",

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Aggregate multi-turn APC OFF vs. APC ON results into logs/exp4_mtp4_apc_on.md."""
 import json
 import re
@@ -7,13 +6,14 @@ from pathlib import Path
 LOG_FILE = Path("logs/exp4_mtp4_apc_on.log")
 OUT_MD = LOG_FILE.with_suffix(".md")
 
-# Auto-pull final prefix cache hit rate from server log if available
+# Pull final prefix cache hit rate from server log if available
 hit_rate = "see log"
 if LOG_FILE.exists():
     matches = re.findall(r"Prefix cache hit rate:\s*([0-9.]+%)", LOG_FILE.read_text(errors="ignore"))
     if matches:
         hit_rate = matches[-1]
 
+# Construct the main table of results for C = 8, 16 and T = 1, 2, 3, 4
 lines = [
     "# exp4_mtp4_apc_on — Multi-Turn Prefix Caching (APC OFF vs. APC ON)",
     "",

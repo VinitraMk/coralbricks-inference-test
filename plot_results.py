@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Generate clean summary charts from results/*.json into plots/."""
 
 import json
