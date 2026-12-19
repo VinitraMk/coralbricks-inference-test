@@ -20,5 +20,6 @@
 | 64 | T4 | 6011 | 5.80 | 1255.6 | 2235.7 | 7751.9 | 35.45 | 347.37 | 0 |
 
 ## Remarks
-
-- 
+- Peak multi-turn throughput reached `2153.5 out tok/s` (`8.43 req/s`) at `C=64` T1, and `C=32` T2 cut `TTFT P50` nearly in half (`930 → 490 ms`) vs. T1.
+- However, even with APC ON, `C=32` (`TTFT P95 2.8–3.9s`) and `C=64` (`4.9–7.8s`, `ITL P95 ~340 ms`) saturate `2x H200` as uncached per-turn tokens (and Qwen3.5's `2,112`-token block-alignment remainder) stack up across 32–64 concurrent users.
+- Clean interactive multi-turn ceiling per `2x H200` replica is **`C = 16`** (`TTFT P95 < 815 ms`); scaling cleanly to `C = 32–64+` requires horizontal DP replicas with prefix-aware/sticky routing.
