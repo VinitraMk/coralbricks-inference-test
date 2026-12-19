@@ -1,4 +1,4 @@
-# CoralBricks Inference Benchmark — Qwen3.5-122B-A10B-FP8 on vLLM
+ CoralBricks Inference Benchmark — Qwen3.5-122B-A10B-FP8 on vLLM
 
 Latency and throughput benchmarking and optimization of a 50B+ MoE model on agentic coding scenarios using vLLM.
 
@@ -10,7 +10,7 @@ Latency and throughput benchmarking and optimization of a 50B+ MoE model on agen
   - **Single-turn cold mix (`data/openhands_cold_mix.jsonl`):** A mix of short early-turn and long later-turn coding prompts used to establish a cold baseline and evaluate engine, batching, etc.
   - **Multi-turn (`data/multi_turn/`):** Sequential 4-turn coding conversations replayed turn by turn to evaluate Prefix Caching as context grows.
 
-<!--See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for environment setup and reproduction steps.-->
+See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for environment setup and reproduction steps.
 
 ## Dataset & Workload Structure
 
@@ -50,7 +50,7 @@ Trajectories are extracted into JSONL format (`{"prompt": "..."}`) for `vllm ben
 
 ## Experiment Progression (Single-Turn Cold Mix)
 
-### Single-Turn Cold Mix — Interactive Regime (`C = 1, 8, 16, 32`)
+### Single-Turn Cold Mix — Interactive Regime (`C = 1, 16, 32`)
 
 ```text
 +-------------------------------------------------------------------+
@@ -120,34 +120,43 @@ Trajectories are extracted into JSONL format (`{"prompt": "..."}`) for `vllm ben
 
 ![Single-Turn Progression](plots/single_turn_progression.png)
 
-### 3. Multi-Turn Conversations — Prefix Caching (`T1 → T4`, stacked on `Exp 3b`)
+### 3. Multi-Turn Conversations — Prefix Caching (`T1 → T4`, starting on `Exp 3b` config)
 
 ```text
 +-------------------------------------------------------------------+
-| Exp 4a Base — APC OFF (`C = 8, 16`, T1 -> T4)                     |
+| Exp 4 (Base) — APC OFF (Full Scale `C = 8..128`, T1 -> T4)        |
 | What:    TP=2 + Chunk 16384 + MTP k=4, Prefix Caching OFF         |
-| Verdict: C=16 TTFT_P95 climbs T1->T4 (1208 -> 1850 ms)            |
+| Verdict: TTFT_P95 climbs T1->T4 across all Cs                     |
 +-------------------------------------------------------------------+
                                   |
                                   v  (Enable `--enable-prefix-caching`)
 +-------------------------------------------------------------------+
 | Exp 4a — APC ON (`C = 8, 16`, T1 -> T4)       [60.8% CACHE HIT]   |
-| What:    Automatic Prefix Caching ON                              |
-| Verdict: C=16 T4 TTFT_P95 -3.0x (1850 -> 622 ms), Out tok/s +33%, |
+| What:    Automatic Prefix Caching ON (BF16 KV, mode:0)            |
+| Verdict: C=16 T4 TTFT_P95 -3.0x, out tok/s +33%,                  |
 |          TPOT -30%, ITL -21% (TTFT stays flat across T1 -> T4)    |
 +-------------------------------------------------------------------+
                                   |
                                   v
 +-------------------------------------------------------------------+
-| Exp 4b — High-Concurrency Stress (`C = 32, 64`)   [SATURATION]    |
-| What:    Push APC ON + MTP k=4 to C=32 and C=64                   |
-| Verdict: Highest 2154 out tok/s (C=64 @ T1),                      |
-|          but C=32/64 T4 TTFT_P95                                  |
-|          hits 3.9s / 7.8s -> clean interactive cap is C=16/node   |
+| Exp 4b — High-Concurrency Stress (`C = 32, 64`)                   |
+| What:    APC ON + MTP k=4 (BF16 KV)                               |
+| Verdict: Up to 2154 out tok/s (C=64 @ T1), but C=32/64 T4         |
+|          TTFT_P95 hits 3.9s / 7.8s -> clean cap at C=16/node      |
++-------------------------------------------------------------------+
+                                  |
+                                  v  (+ `--kv-cache-dtype fp8` & `mode:3`)
++-------------------------------------------------------------------+
+| Exp 5 — Full Scale (`C = 8..128`, T1 -> T4)   [BEST MULTI-TURN]   |
+| What:    Add FP8 KV cache + torch.compile Inductor (`mode: 3`)    |
+| Verdict: True peak at C=96 (2429 out tok/s); collapses at C=128   |
+|          ideal cap to C=32/node                                   |
 +-------------------------------------------------------------------+
 ```
 
-![Multi-Turn Prefix Caching & Scaling](plots/multiturn_apc.png)
+![Multi-Turn Prefix Caching](plots/multiturn_apc_off_vs_on.png)
+---
+![Multi-Turn Scaling](plots/exp5_t4_scaling.png)
 
 ## Ship Readiness
 
@@ -161,16 +170,23 @@ vllm serve Qwen/Qwen3.5-122B-A10B-FP8 \
   --max-num-batched-tokens 16384 \
   --speculative-config '{"method": "mtp", "num_speculative_tokens": 4}' \
   --enable-prefix-caching \
-  --language-model-only
+  --kv-cache-dtype fp8 \
+  --compilation-config '{"mode": 3}' \
+  --load-format fastsafetensors
 ```
 
-### Takeaways for production
-- **Target operating point (`Exp 4b` takeaway):** Size each `2x H200` node to **`C = 16` concurrent multi-turn sessions** to maintain low interactive latency. Higher concurrency (`C = 32–64`) delivered highest observed throughput, but uncached tokens on deeper turns degraded tail TTFT.
-- **Two tuning switches depending on product SLA:**
-  - Use `k = 2` (or `k = 3`) instead of `k = 4` if you want a slightly less bursty middle ground on ITL.
-  - Drop `--speculative-config` entirely for human-facing streaming where smooth token-by-token pacing (ITL) matters more than E2E turn completion speed.
+### Latency, Throughput & Scaling Takeaways
+- **Interactive operating point (`C = 16–32` per `2x H200` node):**
+  - **`C = 16`** stays under 1s tail TTFT.
+  - Adding `FP8 KV` + Inductor `mode: 3` raises the practical agentic cap to **`C = 32`** —cutting Turn-4 `TTFT_P95` by `39%` and lifting `out tok/s` `+59%`.
+- **True throughput peak at `C = 96` & collapse at `C = 128`:**
+  - Turn-4 output throughput peaks at **`2,429 out tok/s` (`10.71 req/s`) at `C = 96`** (`TTFT_P95 4.68s`, `TPOT 26.1 ms`); This is best suited for async/batch agent runs where throughput matters more than interactive TTFT.
+  - Pushing to **`C = 128` causes a sharp collapse**, establishing a hard upper concurrency boundary to guard against in production.
+- **SLA switches:**
+  - Use `MTP k=2` for slightly less bursty `ITL` with minimal throughput loss.
+  - **drop `--speculative-config`** entirely for human-facing streaming where smooth token-by-token `ITL` matters most than E2E turn completion speed.
 
 ### Key Production Lookouts
 - **Spot cold-start overhead:** First-boot JIT compilation (`DeepGEMM`) and loading weights over network storage slow down Spot recovery; pre-bake AOT/JIT caches into the deployment image and stream weights from local NVMe (`fastsafetensors` for ex).
-- **Scaling & routing:** Scaling past `C = 16` across multiple `2x H200` replicas requires prefix-aware routing to keep caches warm (with Prefill-Decode disaggregation as a longer-term step for heavy concurrency bursts; Will require `4x H200`).
+- **Scaling & routing:** Scaling past `C = 32` across multiple `2x H200` replicas requires prefix-aware routing to keep caches warm (with Prefill-Decode disaggregation as a longer-term step for heavy concurrency bursts).
 - **Guardrails & monitoring:** Keep `--max-model-len` bounded so runaway agent loops don't starve KV cache, and alerts should be placed on vLLM KV usage, preemption, and cache-hit metrics.
