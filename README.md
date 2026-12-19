@@ -10,7 +10,7 @@ Latency and throughput benchmarking and optimization of a 50B+ MoE model on agen
   - **Single-turn cold mix (`data/openhands_cold_mix.jsonl`):** A mix of short early-turn and long later-turn coding prompts used to establish a cold baseline and evaluate engine, batching, etc.
   - **Multi-turn (`data/multi_turn/`):** Sequential 4-turn coding conversations replayed turn by turn to evaluate Prefix Caching as context grows.
 
-See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for environment setup and reproduction steps.
+<!--See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for environment setup and reproduction steps.-->
 
 ## Dataset & Workload Structure
 
@@ -50,7 +50,7 @@ Trajectories are extracted into JSONL format (`{"prompt": "..."}`) for `vllm ben
 
 ## Experiment Progression (Single-Turn Cold Mix)
 
-### Single-Turn Cold Mix — Interactive Regime (`C = 1, 16, 32`)
+### Single-Turn Cold Mix — Interactive Regime (`C = 1, 8, 16, 32`)
 
 ```text
 +-------------------------------------------------------------------+
@@ -165,7 +165,7 @@ vllm serve Qwen/Qwen3.5-122B-A10B-FP8 \
 ```
 
 ### Takeaways for production
-- **Target operating point (`Exp 4b` takeaway):** Size each `2x H200` node to **`C = 16` concurrent multi-turn sessions** to maintain low interactive latency. Higher concurrency (`C = 32–64`) delivered our highest observed throughput, but uncached tokens on deeper turns degraded tail TTFT.
+- **Target operating point (`Exp 4b` takeaway):** Size each `2x H200` node to **`C = 16` concurrent multi-turn sessions** to maintain low interactive latency. Higher concurrency (`C = 32–64`) delivered highest observed throughput, but uncached tokens on deeper turns degraded tail TTFT.
 - **Two tuning switches depending on product SLA:**
   - Use `k = 2` (or `k = 3`) instead of `k = 4` if you want a slightly less bursty middle ground on ITL.
   - Drop `--speculative-config` entirely for human-facing streaming where smooth token-by-token pacing (ITL) matters more than E2E turn completion speed.
