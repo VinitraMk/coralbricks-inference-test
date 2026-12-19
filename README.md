@@ -12,6 +12,40 @@ Latency and throughput benchmarking and optimization of a 50B+ MoE model on agen
 
 See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for environment setup and reproduction steps.
 
+## Dataset & Workload Structure
+
+Source: **`nebius/SWE-rebench-openhands-trajectories`** — recorded multi-turn OpenHands agent sessions solving real GitHub issues (`system` → `user` → `assistant` + `tool_calls` → `tool` output → ...).
+
+Trajectories are extracted into JSONL (`{"prompt": "..."}`) for `vllm bench serve` across two workloads:
+
+```text
+          nebius/SWE-rebench-openhands-trajectories (trajectories.parquet)
+          1 row = 1 full coding conversation: [sys, u1, a1, tool1, a2, tool2, ...]
+                                        |
+                   +--------------------+--------------------+
+                   |                                         |
+                   v                                         v
+     SINGLE-TURN COLD MIX                      MULTI-TURN REPLAY (disjoint sets per C)
+     `data/openhands_cold_mix.jsonl`           `data/multi_turn/mt_c{8,16,32,64}_t{1..4}.jsonl`
+     +-----------------------------------+     +-------------------------------------------+
+     | 1 item = 1 independent snapshot   |     | Same conversations split across 4 files:  |
+     | from a distinct conversation:     |     |                                           |
+     |                                   |     |  t1.jsonl: [sys, u1]              (cold)  |
+     |  • 50 Short: Turn 1               |     |     |                                     |
+     |      [sys, u1]                    |     |     v  (caches T1 KV blocks)              |
+     |  • 50 Long:  Later turn           |     |  t2.jsonl: [sys, u1, a1, u2]      (warm)  |
+     |      [sys, u1, ..., tool_k]       |     |     |                                     |
+     |                                   |     |     v  (caches T1-T2 KV blocks)           |
+     | Shuffled & fired independently    |     |  t3.jsonl: [sys, ..., u3]         (warm)  |
+     | -> isolates cold prefill          |     |     |                                     |
+     |                                   |     |     v  (caches T1-T3 KV blocks)           |
+     +-----------------------------------+     |  t4.jsonl: [sys, ..., u4]         (warm)  |
+                                               |                                           |
+                                               | Replayed T1 -> T2 -> T3 -> T4 in order    |
+                                               | -> isolates Prefix Caching on growing     |
+                                               |    agentic context.                       |
+                                               +-------------------------------------------+
+```
 ---
 
 ## Experiment Progression (Single-Turn Cold Mix)
@@ -88,14 +122,14 @@ See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for envi
 +-------------------------------------------------------------------+
 | Exp 4a Base — APC OFF (`C = 8, 16`, T1 -> T4)                     |
 | What:    TP=2 + Chunk 16384 + MTP k=4, Prefix Caching OFF         |
-| Verdict: C=16 TTFT P95 climbs T1->T4 (1208 -> 1850 ms); 966 tok/s |
+| Verdict: C=16 TTFT_P95 climbs T1->T4 (1208 -> 1850 ms)            |
 +-------------------------------------------------------------------+
                                   |
                                   v  (Enable `--enable-prefix-caching`)
 +-------------------------------------------------------------------+
 | Exp 4a — APC ON (`C = 8, 16`, T1 -> T4)       [60.8% CACHE HIT]   |
 | What:    Automatic Prefix Caching ON                              |
-| Verdict: C=16 T4 TTFT P95 -3.0x (1850 -> 622 ms), Out tok/s +33%, |
+| Verdict: C=16 T4 TTFT_P95 -3.0x (1850 -> 622 ms), Out tok/s +33%, |
 |          TPOT -30%, ITL -21% (TTFT stays flat across T1 -> T4)    |
 +-------------------------------------------------------------------+
                                   |
@@ -103,6 +137,34 @@ See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for envi
 +-------------------------------------------------------------------+
 | Exp 4b — High-Concurrency Stress (`C = 32, 64`)   [SATURATION]    |
 | What:    Push APC ON + MTP k=4 to C=32 and C=64                   |
-| Verdict: Peak 2154 out tok/s (C=64 T1), but C=32/64 T4 TTFT P95   |
+| Verdict: Highest 2154 out tok/s (C=64 @ T1),                      |
+|          but C=32/64 T4 TTFT_P95                                  |
 |          hits 3.9s / 7.8s -> clean interactive cap is C=16/node   |
 +-------------------------------------------------------------------+
+```
+
+## Ship Readiness
+
+### Recommended Serving Configuration with `2x H200 SXM`
+Across all single-turn and multi-turn runs, the strongest shippable configuration for agentic coding combines **pure `TP=2`**, a **larger prefill chunk budget (`16384`)**, **built-in MTP speculative decoding**, and **Automatic Prefix Caching**:
+
+```bash
+vllm serve Qwen/Qwen3.5-122B-A10B-FP8 \
+  --tensor-parallel-size 2 \
+  --max-model-len 16384 \
+  --max-num-batched-tokens 16384 \
+  --speculative-config '{"method": "mtp", "num_speculative_tokens": 4}' \
+  --enable-prefix-caching \
+  --language-model-only
+```
+
+### Takeaways for production
+- **Target operating point (`Exp 4b` takeaway):** Size each `2x H200` node to **`C = 16` concurrent multi-turn sessions** to maintain low interactive latency. Higher concurrency (`C = 32–64`) delivered our highest observed throughput, but uncached tokens on deeper turns degraded tail TTFT.
+- **Two tuning switches depending on product SLA:**
+  - Use `k = 2` (or `k = 3`) instead of `k = 4` if you want a slightly less bursty middle ground on ITL.
+  - Drop `--speculative-config` entirely for human-facing streaming where smooth token-by-token pacing (ITL) matters more than E2E turn completion speed.
+
+### Key Production Lookouts
+- **Spot cold-start overhead:** First-boot JIT compilation (`FlashInfer` / `DeepGEMM`) and loading weights over network storage slow down Spot recovery; pre-bake AOT/JIT caches into the deployment image and stream weights from local NVMe (`fastsafetensors` / `runai_streamer`).
+- **Scaling & routing:** Scaling past `C = 16` across multiple `2x H200` replicas requires session-sticky / prefix-aware routing to keep caches warm (with Prefill-Decode disaggregation as a longer-term step for heavy concurrency bursts).
+- **Guardrails & monitoring:** Keep `--max-model-len` bounded so runaway agent loops don't starve KV cache, and alert on vLLM KV usage, preemption, and cache-hit metrics.
