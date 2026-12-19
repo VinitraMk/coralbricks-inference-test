@@ -101,7 +101,8 @@ See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for envi
                                   |
                                   v
 +-------------------------------------------------------------------+
-| Exp 4b — High-Concurrency Stress (`C = 32, 64`)   [IN PROGRESS]   |
-| What:    Push APC ON + MTP k=4 to saturation                      |
-| Verdict: TBD                                                      |
+| Exp 4b — High-Concurrency Stress (`C = 32, 64`)   [SATURATION]    |
+| What:    Push APC ON + MTP k=4 to C=32 and C=64                   |
+| Verdict: Peak 2154 out tok/s (C=64 T1), but C=32/64 T4 TTFT P95   |
+|          hits 3.9s / 7.8s -> clean interactive cap is C=16/node   |
 +-------------------------------------------------------------------+
