@@ -13,4 +13,3 @@ UV_CACHE_DIR="${UV_CACHE}" uv pip install \
   vllm huggingface_hub hf_transfer httpx openai datasets numpy pandas matplotlib
 
 python3 -c "import torch, vllm; print('PyTorch:', torch.__version__, '| CUDA:', torch.version.cuda, '| vLLM:', vllm.__version__, '| GPUs:', torch.cuda.device_count())"
-EOF
