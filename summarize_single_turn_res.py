@@ -17,7 +17,7 @@ def main():
     stem = log_path.stem
     prefix = args.json_prefix or stem
 
-    # Look for <prefix>_c*.json in logs/ first, then results/
+    # Look for *.json in logs/ first, then results/
     files = glob.glob(str(log_path.parent / f"{prefix}_c*.json"))
     if not files:
         files = glob.glob(str(Path("results") / f"{prefix}_c*.json"))
