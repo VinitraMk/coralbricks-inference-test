@@ -116,6 +116,8 @@ Trajectories are extracted into JSONL (`{"prompt": "..."}`) for `vllm bench serv
 +-------------------------------------------------------------------+
 ```
 
+![Single-Turn Progression](plots/single_turn_progression.png)
+
 ### 3. Multi-Turn Conversations — Prefix Caching (`T1 → T4`, stacked on `Exp 3b`)
 
 ```text
@@ -143,6 +145,8 @@ Trajectories are extracted into JSONL (`{"prompt": "..."}`) for `vllm bench serv
 +-------------------------------------------------------------------+
 ```
 
+![Multi-Turn Prefix Caching & Scaling](plots/multiturn_apc.png)
+
 ## Ship Readiness
 
 ### Recommended Serving Configuration with `2x H200 SXM`
@@ -165,6 +169,6 @@ vllm serve Qwen/Qwen3.5-122B-A10B-FP8 \
   - Drop `--speculative-config` entirely for human-facing streaming where smooth token-by-token pacing (ITL) matters more than E2E turn completion speed.
 
 ### Key Production Lookouts
-- **Spot cold-start overhead:** First-boot JIT compilation (`FlashInfer` / `DeepGEMM`) and loading weights over network storage slow down Spot recovery; pre-bake AOT/JIT caches into the deployment image and stream weights from local NVMe (`fastsafetensors` / `runai_streamer`).
+- **Spot cold-start overhead:** First-boot JIT compilation (`DeepGEMM`) and loading weights over network storage slow down Spot recovery; pre-bake AOT/JIT caches into the deployment image and stream weights from local NVMe (`fastsafetensors` / `runai_streamer`).
 - **Scaling & routing:** Scaling past `C = 16` across multiple `2x H200` replicas requires session-sticky / prefix-aware routing to keep caches warm (with Prefill-Decode disaggregation as a longer-term step for heavy concurrency bursts).
 - **Guardrails & monitoring:** Keep `--max-model-len` bounded so runaway agent loops don't starve KV cache, and alert on vLLM KV usage, preemption, and cache-hit metrics.
