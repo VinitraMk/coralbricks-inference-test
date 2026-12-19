@@ -71,9 +71,7 @@ def load_turns(prefix: str, c: int, field: str = "p95_ttft_ms"):
     return ts, vals
 
 
-# ============================================================
 # Plot 2: Clean 5-Panel Grid (C = 16, 32, 64, 96, 128) — APC OFF vs. ON
-# ============================================================
 fig, axes = plt.subplots(2, 3, figsize=(15, 7.8), dpi=150)
 axes_flat = axes.flatten()
 cs_grid = [16, 32, 64, 96, 128]
@@ -104,9 +102,7 @@ plt.close(fig)
 print("[saved] plots/multiturn_apc_off_vs_on.png")
 
 
-# ============================================================
 # Plot 3: Exp 5 (APC ON) Turn-4 Scaling Across ALL C = 8..128
-# ============================================================
 cs_all = [8, 16, 32, 64, 96, 128]
 t4_ttfts, t4_tps, valid_cs = [], [], []
 for c in cs_all:
