@@ -16,6 +16,17 @@ See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for repr
 
 ## Experiment Progression (Single-Turn Cold Mix)
 
+VLLM serving command (final):
+```
+vllm serve Qwen/Qwen3.5-122B-A10B-FP8 \
+  --tensor-parallel-size 2 \
+  --max-model-len 16384 \
+  --max-num-batched-tokens 16384 \
+  --speculative-config '{"method": "mtp", "num_speculative_tokens": 4}' \
+  --no-enable-prefix-caching \
+  --port 8000 2>&1 | tee logs/<expt_id>.log
+```
+
 ### Single-Turn Cold Mix — Interactive Regime (`C = 1, 16, 32`)
 
 | Experiment | Flag Change | C=1 TPOT (ms) | C=16 Out tok/s | C=16 ITL P95 (ms) | C=32 Out tok/s | C=32 TPOT (ms) | C=32 ITL P95 (ms) | Verdict | Log |
@@ -58,17 +69,37 @@ will improve but it hasn't. All latency metrics getting worse.
 - Pushing MTP from `k=2` to `k=4` further lowered `TPOT` and raised throughput across every concurrency (`2.1x` faster `C=1` TPOT, `+31%` `C=32` throughput vs. baseline).
 - Marginal gains over `k=2` taper off at high concurrency (`+14%` at C=1 down to `+2.2%` at C=64) while `C=32` ITL P95 gets burstier (`215 ms`), indicating diminishing returns past `k=4`.
 
----
-<!--
 ## Multi-Turn Agentic Evaluation (Prefix Caching: APC OFF vs. APC ON)
 
-| Config | Concurrency (C) | Out tok/s | Turn-1 TTFT P50 (ms) | Turns 2–4 TTFT P50 (ms) | Turns 2–4 TTFT P95 (ms) | TPOT P50 (ms) | Prefix Cache Hit % |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **APC OFF** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | 0.0% |
-| **APC ON** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+**Setup:** Disjoint 4-turn OpenHands conversations (`data/multi_turn/mt_c{8,16}_t{1..4}.jsonl`, 32 conversations per `C`, `--custom-output-len 256`, `--disable-shuffle`) run on our best cold config (`-tp 2 --max-model-len 16384 --max-num-batched-tokens 16384 --speculative-config mtp k=4`).
+
+**VLLM serving command:**
+```
+vllm serve Qwen/Qwen3.5-122B-A10B-FP8 \
+  --tensor-parallel-size 2 \
+  --max-model-len 16384 \
+  --max-num-batched-tokens 16384 \
+  --speculative-config '{"method": "mtp", "num_speculative_tokens": 4}' \
+  --enable-prefix-caching \
+  --port 8000 2>&1 | tee logs/exp4b_mtp4_apc_stress.log
+```
+
+*Full turn-by-turn breakdown (T1–T4): [`logs/exp4_mtp4_apc_on.md`](logs/exp4_mtp4_apc_on.md) — Final Prefix Cache Hit Rate: **`60.8%`**.*
+
+| C | Turn | Avg In Tok | Out tok/s (OFF → ON) | TTFT P95 ms (OFF → ON) | TPOT P50 ms (OFF → ON) | ITL P95 ms (OFF → ON) |
+|---:|---:|---:|---|---|---|---|
+| 8 | T1 | 3696 | 1146.1 → **1151.8** | 680.2 → **406.5** | 5.61 → 6.28 | 110.81 → 111.49 |
+| 8 | T4 | 6384 | 773.1 → **934.1** (+21%) | 935.7 → **477.1** (2.0x) | 8.51 → **7.10** | 119.59 → **107.90** |
+| 16 | T1 | 3811 | 1513.0 → **1814.6** (+20%) | 1207.5 → **671.6** | 8.27 → **7.14** | 109.43 → 122.92 |
+| 16 | T4 | 6156 | 966.2 → **1289.3** (+33%) | 1850.4 → **622.4** (3.0x) | 12.85 → **8.97** (-30%) | 152.67 → **121.02** (-21%) |
+
+### Detailed Remarks
+- **TTFT stays flat as context grows:** With APC OFF, `C=16` `TTFT P95` climbed from `1208 → 1850 ms` (T1 → T4). With APC ON (`60.8%` hit rate), it stayed flat (`~620–815 ms`) and cut Turn-4 `TTFT P95` by **3.0x**.
+- **Secondary decode & throughput gains:** Skipping cached prefill tokens reduced prefill-decode contention—lifting Turn-4 `Out tok/s` (`+33%`), lowering `TPOT` (`-30%`), and trimming `ITL P95` (`-21%`).
+- **Cross-conversation Turn-1 hits:** Even T1 improved because the shared OpenHands system prompt exceeded Qwen3.5's `2,112`-token hybrid DeltaNet block size.
 
 ---
-
+<!--
 ## Trade-Offs
 - *(To fill in after Exp 1–4: SLA vs. $/1M tokens, chunked prefill TTFT vs. ITL trade-off, hybrid DeltaNet 2,112-token block alignment for APC, quantization quality gate.)*
 
