@@ -99,6 +99,9 @@ vllm serve Qwen/Qwen3.5-122B-A10B-FP8 \
 - **Cross-conversation Turn-1 hits:** Even T1 improved because the shared OpenHands system prompt exceeded Qwen3.5's `2,112`-token hybrid DeltaNet block size.
 
 ---
+
+## Multi-Turn Agentic Evaluation Stress Testing (APC On)
+
 <!--
 ## Trade-Offs
 - *(To fill in after Exp 1–4: SLA vs. $/1M tokens, chunked prefill TTFT vs. ITL trade-off, hybrid DeltaNet 2,112-token block alignment for APC, quantization quality gate.)*

@@ -31,15 +31,24 @@ for batch in pf.iter_batches(batch_size=256, columns=["trajectory", "resolved"])
         lens = [count(p) for p in prompts]
         if lens[0] >= 1500 and 4500 <= lens[3] <= 13000:
             rows_collected.append(prompts)
-        if len(rows_collected) >= 64:
+        if len(rows_collected) >= 224:
             break
     else:
         continue
     break
 
+
 out_dir = Path("data/multi_turn")
 out_dir.mkdir(parents=True, exist_ok=True)
-for label, subset in [("c8", rows_collected[:32]), ("c16", rows_collected[32:64])]:
+for label, subset in [
+    ("c8",  rows_collected[:32]),
+    ("c16", rows_collected[32:64]),
+    ("c32", rows_collected[64:128]),
+    ("c64", rows_collected[128:224]),
+]:
+    if (out_dir / f"mt_{label}_t1.jsonl").exists():
+        print(f"skipping {label} (already exists)")
+        continue
     for t in range(1, 5):
         p = out_dir / f"mt_{label}_t{t}.jsonl"
         p.write_text("\n".join(json.dumps({"prompt": conv[t - 1]}) for conv in subset) + "\n")

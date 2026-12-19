@@ -1,16 +1,16 @@
 # CoralBricks Inference Benchmark — Qwen3.5-122B-A10B-FP8 on vLLM
 
-Latency and throughput benchmarking + optimization of a 50B+ open MoE model on realistic agentic coding workloads using vLLM.
+Latency and throughput benchmarking and optimization of a 50B+ MoE model on agentic coding scenarios using vLLM.
 
 ## Setup
-- **Model:** `Qwen/Qwen3.5-122B-A10B-FP8` (122B total / 10B active MoE, 256 experts, block-wise FP8 `[128,128]`)
-- **Hardware:** `2x NVIDIA H200 SXM` (`280.8 GiB` VRAM total, `NV18` NVLink) on RunPod (`$10.58/hr`)
-- **Engine:** `vLLM v0.35.0` (V1 engine, `enable_chunked_prefill=True`, default `max_num_batched_tokens=8192`)
-- **Dataset:** `nebius/SWE-rebench-openhands-trajectories` (`resolved == 1`)
-  - **Single-turn cold mix (`data/openhands_cold_mix.jsonl`):** 50 Turn-1 short + 50 later-turn long prompts (min `3,398`, p50 `4,707`, p95 `7,374`, max `11,194` input tokens; `--custom-output-len 256`)
-  - **Multi-turn (`data/openhands_multiturn.jsonl`):** 64 sequential 4-turn sessions (used for Prefix Caching evaluation)
+- **Model:** `Qwen/Qwen3.5-122B-A10B-FP8` (122B total / 10B active MoE, FP8)
+- **Hardware:** `2x NVIDIA H200 SXM` (RunPod)
+- **Engine:** `vLLM`
+- **Dataset:** `nebius/SWE-rebench-openhands-trajectories`
+  - **Single-turn cold mix (`data/openhands_cold_mix.jsonl`):** A mix of short early-turn and long later-turn coding prompts used to establish a cold baseline and evaluate engine, batching, and decoding optimizations.
+  - **Multi-turn (`data/multi_turn/`):** Sequential 4-turn coding conversations replayed turn by turn to evaluate Prefix Caching as context grows.
 
-See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for reproducible host validation, environment setup, and weight acquisition.
+See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for environment setup and reproduction steps.
 
 ---
 
@@ -18,61 +18,90 @@ See [`docs/setup_guide.md`](docs/setup_guide.md) and [`setup/`](setup/) for repr
 
 ### Single-Turn Cold Mix — Interactive Regime (`C = 1, 16, 32`)
 
-| Experiment | Flag Change | C=1 TPOT (ms) | C=16 Out tok/s | C=16 ITL P95 (ms) | C=32 Out tok/s | C=32 TPOT (ms) | C=32 ITL P95 (ms) | Verdict | Log |
-|---|---|---:|---:|---:|---:|---:|---:|---|---|
-| **Exp 0 (Baseline)** | `-tp 2 --max-model-len 16384 --no-enable-prefix-caching` | 4.36 | 914.3 | 10.85 | 1134.6 | 25.33 | 120.82 | Baseline (clean up to C=16) | [`exp0`](logs/exp0_cold_baseline.md) |
-| **Exp 1 (EP)** | `+ --enable-expert-parallel` | 6.45 | 817.5 | 12.46 | 1014.3 | 27.91 | 129.67 | Regressed (dropped) | [`exp1`](logs/exp1_cold_ep2.md) |
-| **Exp 2 (Chunk 2048)** | `Drop EP; + --max-num-batched-tokens 2048` | 4.65 | 565.5 | 115.28 | 654.3 | 44.40 | 117.41 | Regressed (dropped) | [`exp2`](logs/exp2_cold_chunk2048.md) |
-| **Exp 2b (Chunk 16384)** | `--max-num-batched-tokens 16384` | 4.37 | 940.6 | **10.64** | 1204.8 | 21.99 | **14.85** | **Best smooth streaming (`ITL P95`)** | [`exp2b`](logs/exp2b_cold_chunk16384.md) |
-| **Exp 3a (MTP k=2)** | `+ --speculative-config mtp (k=2)` | **2.44** | **1136.4** | 127.74 | **1436.6** | **18.73** | 184.61 | **Best throughput & TPOT (+27% tok/s, -26% TPOT; bursty ITL)** | [`exp3a`](logs/exp3_cold_mtp2.md) |
-| **Exp 3b (MTP k=4)** | `+ --speculative-config mtp (k=4)` | **2.08** | **1245.1** | 138.58 | **1484.6** | **17.86** | 215.21 | **Peak throughput & lowest TPOT (+31% tok/s, -30% TPOT; diminishing returns past k=4)** | [`exp3b`](logs/exp3b_cold_mtp4.md) |
+```text
++-------------------------------------------------------------------+
+| Exp 0 — Baseline                                                  |
+| What:    Pure TP=2, default chunking (8192), APC off              |
+| Verdict: Clean to C=16; C=32 ITL P95 spikes 11x (10.9 -> 121 ms)  |
++-------------------------------------------------------------------+
+                 |                                 |
+                 v                                 v
++----------------------------------+  +----------------------------------+
+| Exp 1 — EP=2          [DROPPED]  |  | Exp 2 — Chunk 2048    [DROPPED]  |
+| What:    Expert Parallelism      |  | What:    Smaller prefill chunks  |
+| Verdict: Regressed (-11% to -30% |  | Verdict: Regressed (-42% tok/s,  |
+|          tok/s, worse latency)   |  |          10x worse C=8/16 ITL)   |
++----------------------------------+  +----------------------------------+
+                 |
+                 v  (Increased chunk budget -> kept TP=2)
++-------------------------------------------------------------------+
+| Exp 2b — Chunk 16384                      [BEST SMOOTH STREAMING] |
+| What:    Larger prefill chunk budget (16384)                      |
+| Verdict: C=32 ITL P95 cut 8.1x (121 -> 14.9 ms), +6% tok/s        |
++-------------------------------------------------------------------+
+                                  |
+                                  v
++-------------------------------------------------------------------+
+| Exp 3a / 3b — MTP Speculative Decoding (k=2 -> k=4) [BEST SPEED]  |
+| What:    Native MTP drafting on top of Chunk 16384                |
+| Verdict: TPOT -30% (C=32) to -52% (C=1),                          |
+| C=32 tok/s +31%; burstier ITL P95                                 |
++-------------------------------------------------------------------+
+
+```
 
 ### Saturation Regime (`C = 64`)
 
-| Experiment | C=64 Out tok/s | C=64 TTFT P95 (ms) | C=64 TPOT (ms) | C=64 ITL P95 (ms) | Note |
-|---|---:|---:|---:|---:|---|
-| **Exp 0 (Baseline)** | 1325.9 | 6349.9 | 36.58 | 177.18 | Compute-saturated (~28.2k tot tok/s) |
-| **Exp 1 (EP)** | 1205.7 | 6788.3 | 40.45 | 190.65 | Worse across all metrics |
-| **Exp 2 (Chunk 2048)** | 699.7 | 16100.5 | 68.42 | **116.99** | Capped ITL P95, but -47% throughput / 2.5x TTFT |
-| **Exp 2b (Chunk 16384)** | 1384.1 | **5577.1** | 36.08 | 139.27 | Modest gains (+4.4% tok/s, -12% TTFT, -21% ITL) |
-| **Exp 3a (MTP k=2)** | **1646.6** | 5819.7 | **26.84** | 333.11 | **+24.2% tok/s, -27% TPOT** (~34.6k tot tok/s; ~2.53 mean accept len), burstier ITL |
-| **Exp 3b (MTP k=4)** | **1683.3** | 5856.6 | **25.58** | 337.74 | **+27% tok/s, -30% TPOT** (~35.4k tot tok/s; only +2.2% over k=2) |
+```text
++-------------------------------------------------------------------+
+| Exp 0 — Baseline                                                  |
+| What:    Pure TP=2, default chunking (8192)                       |
+| Verdict: Compute-bound (~28k tot tok/s): 1326 tok/s, TTFT 6.35s   |
++-------------------------------------------------------------------+
+                 |                                 |
+                 v                                 v
++----------------------------------+  +----------------------------------+
+| Exp 1 — EP=2          [DROPPED]  |  | Exp 2 — Chunk 2048    [DROPPED]  |
+| What:    Expert Parallelism      |  | What:    Smaller prefill chunks  |
+| Verdict: -9% tok/s, worse TTFT   |  | Verdict: ITL -34%, but -47%      |
+|          and ITL across board    |  |          tok/s & 2.5x TTFT       |
++----------------------------------+  +----------------------------------+
+                 |
+                 v
++-------------------------------------------------------------------+
+| Exp 2b — Chunk 16384                                              |
+| What:    Larger prefill chunk budget (16384)                      |
+| Verdict: +4% tok/s, -12% TTFT P95, -21% ITL P95 (still saturated) |
++-------------------------------------------------------------------+
+                                  |
+                                  v
++-------------------------------------------------------------------+
+| Exp 3a / 3b — MTP Speculative Decoding (k=2 -> k=4)               |
+| What:    Native MTP drafting on top of Chunk 16384                |
+| Verdict: +27% tok/s (1683), -30% TPOT; plateau past k=4 (+2.2%)   |
++-------------------------------------------------------------------+
+```
 
-## Detailed Remarks
+### 3. Multi-Turn Conversations — Prefix Caching (`T1 → T4`, stacked on `Exp 3b`)
 
-### Exp 0 — Cold Baseline Highlights
-- Single-request latency is fast (`C=1`: TTFT P50 `129.8 ms`, TPOT `4.36 ms`), so higher-`C` TTFT spikes (`6.35 s` at `C=64`) reflect queueing and compute saturation.
-- `ITL P95` jumps ~11x from `C=16` (`10.85 ms`) to `C=32` (`120.82 ms`), reaching `177.18 ms` at `C=64`—pointing to prefill-decode contention where large incoming cold prefills (`max_num_batched_tokens=8192`) stall active decoding requests.
-
-### Exp 1 - EP = 2 Highlights
-- This experiment essentially regressed over the baseline, throughput drop while expected I had thought perhaps latenc
-will improve but it hasn't. All latency metrics getting worse.
-
-### Exp 2 - Modifying chunk prefill batch tokens
-- Lowering `max-num-batched-tokens` to 2048 regressed across the board: throughput dropped ~47% at C=64 and ITL P95 spiked much earlier (starting at C=8). Splitting prompts into smaller chunks forced multiple prefill passes per prompt, each still reading nearly all 256 MoE experts' weights and interrupting decode more often.
-- Increasing `max-num-batched-tokens` to 16384 processed more prompt tokens per pass, amortizing MoE weight reads and cutting prefill interruptions—lifting throughput (+6.2% at C=32, +4.4% at C=64) and dropping C=32 ITL P95 by 8.1x (120.8 → 14.9 ms).
-
-### Exp 3 - Speculative decoding
-- MTP (`k=2`, ~2.53 mean accepted tokens/step) cut `TPOT` by 17–44% across all Cs, since verifying 2 draft tokens on a sparse 256-expert MoE rides on idle H200 compute (~2 tokens/expert even at `C=64`).
-- Because each request finished generating sooner, the server cleared more requests per second and lifted both output and total token throughput (`Out tok/s`, `Tot tok/s`), with the trade-off of burstier `ITL P95`.
-- Pushing MTP from `k=2` to `k=4` further lowered `TPOT` and raised throughput across every concurrency (`2.1x` faster `C=1` TPOT, `+31%` `C=32` throughput vs. baseline).
-- Marginal gains over `k=2` taper off at high concurrency (`+14%` at C=1 down to `+2.2%` at C=64) while `C=32` ITL P95 gets burstier (`215 ms`), indicating diminishing returns past `k=4`.
-
----
-<!--
-## Multi-Turn Agentic Evaluation (Prefix Caching: APC OFF vs. APC ON)
-
-| Config | Concurrency (C) | Out tok/s | Turn-1 TTFT P50 (ms) | Turns 2–4 TTFT P50 (ms) | Turns 2–4 TTFT P95 (ms) | TPOT P50 (ms) | Prefix Cache Hit % |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **APC OFF** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | 0.0% |
-| **APC ON** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-
----
-
-## Trade-Offs
-- *(To fill in after Exp 1–4: SLA vs. $/1M tokens, chunked prefill TTFT vs. ITL trade-off, hybrid DeltaNet 2,112-token block alignment for APC, quantization quality gate.)*
-
-## Ship Readiness
-- **Spot / Cold-Start Resilience:** First-boot JIT compilation on Hopper (`FlashInfer fused_moe_90` 248 CUTLASS objects + `DeepGEMM` 4,800 kernels) takes ~15–20 min; production Spot images must pre-bake AOT kernels (`flashinfer-cubin`) and JIT caches.
-- *(To fill in: final recommended `vllm serve` command, DP replica scaling + sticky/prefix-aware routing, Prometheus alerts on `num_preemptions_total` / `kv_cache_usage_perc` / `prefix_cache_hits_total`, and P/D disaggregation path.)*
--->
+```text
++-------------------------------------------------------------------+
+| Exp 4a Base — APC OFF (`C = 8, 16`, T1 -> T4)                     |
+| What:    TP=2 + Chunk 16384 + MTP k=4, Prefix Caching OFF         |
+| Verdict: C=16 TTFT P95 climbs T1->T4 (1208 -> 1850 ms); 966 tok/s |
++-------------------------------------------------------------------+
+                                  |
+                                  v  (Enable `--enable-prefix-caching`)
++-------------------------------------------------------------------+
+| Exp 4a — APC ON (`C = 8, 16`, T1 -> T4)       [60.8% CACHE HIT]   |
+| What:    Automatic Prefix Caching ON                              |
+| Verdict: C=16 T4 TTFT P95 -3.0x (1850 -> 622 ms), Out tok/s +33%, |
+|          TPOT -30%, ITL -21% (TTFT stays flat across T1 -> T4)    |
++-------------------------------------------------------------------+
+                                  |
+                                  v
++-------------------------------------------------------------------+
+| Exp 4b — High-Concurrency Stress (`C = 32, 64`)   [IN PROGRESS]   |
+| What:    Push APC ON + MTP k=4 to saturation                      |
+| Verdict: TBD                                                      |
++-------------------------------------------------------------------+
