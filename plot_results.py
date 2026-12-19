@@ -78,24 +78,44 @@ ax1.grid(True, alpha=0.3)
 ax1.legend(fontsize=9)
 
 # Plot 2-b: Turn-4 TTFT P95 scaling across C = 8, 16, 32, 64 (APC ON)
-cs_mt, t4_ttfts = [], []
+labels, t4_ttfts, t4_tps = [], [], []
 for c, prefix in [(8, "exp4_apc_on"), (16, "exp4_apc_on"), (32, "exp4b_apc_on"), (64, "exp4b_apc_on")]:
     p = RESULTS / f"{prefix}_c{c}_t4.json"
     if p.exists():
-        cs_mt.append(f"C={c}")
-        t4_ttfts.append(json.load(open(p))["p95_ttft_ms"])
+        d = json.load(open(p))
+        labels.append(f"C={c}")
+        t4_ttfts.append(d["p95_ttft_ms"])
+        t4_tps.append(d["output_throughput"])
 
+x = range(len(labels))
 colors = ["#2ca02c" if v < 1000 else "#d62728" for v in t4_ttfts]
-bars = ax2.bar(cs_mt, t4_ttfts, color=colors, width=0.55)
-ax2.axhline(1000, color="#444444", linestyle="--", linewidth=1, label="1s interactive target")
+bars = ax2.bar(x, t4_ttfts, color=colors, alpha=0.75, width=0.5, label="Turn-4 TTFT P95 (ms)")
+ax2.axhline(1000, color="#555555", linestyle="--", linewidth=1, label="1s latency target")
 for b, v in zip(bars, t4_ttfts):
-    ax2.text(b.get_x() + b.get_width() / 2, v + 120, f"{v/1000:.2f}s" if v >= 1000 else f"{v:.0f}ms",
-             ha="center", va="bottom", fontsize=9, fontweight="bold")
-ax2.set_title("Multi-Turn Turn-4 TTFT P95 vs. Concurrency (APC ON)")
-ax2.set_ylabel("Turn-4 TTFT P95 (ms)")
-ax2.set_ylim(0, max(t4_ttfts) * 1.15)
+    ax2.text(b.get_x() + b.get_width() / 2, v + 140, f"{v/1000:.2f}s" if v >= 1000 else f"{v:.0f}ms",
+             ha="center", va="bottom", fontsize=8.5, fontweight="bold")
+
+ax2.set_title("Multi-Turn Turn 4 (APC ON): TTFT P95 vs. Throughput")
+ax2.set_xticks(list(x))
+ax2.set_xticklabels(labels)
+ax2.set_ylabel("Turn-4 TTFT P95 (ms) — lower is better")
+ax2.set_ylim(0, max(t4_ttfts) * 1.18)
 ax2.grid(True, axis="y", alpha=0.3)
-ax2.legend(fontsize=9, loc="upper left")
+
+# Secondary y-axis: Output Throughput (Out tok/s) line
+ax2_tp = ax2.twinx()
+ax2_tp.plot(list(x), t4_tps, color="#1f77b4", marker="D", linewidth=2.5, markersize=6, label="Turn-4 Out tok/s")
+for xi, tp in zip(x, t4_tps):
+    ax2_tp.annotate(f"{tp:.0f}", (xi, tp), textcoords="offset points", xytext=(0, 8),
+                    ha="center", fontsize=8.5, color="#1f77b4", fontweight="bold")
+ax2_tp.set_ylabel("Output Throughput (out tok/s) — higher is better", color="#1f77b4")
+ax2_tp.tick_params(axis="y", labelcolor="#1f77b4")
+ax2_tp.set_ylim(0, max(t4_tps) * 1.35)
+
+# Combined legend
+h1, l1 = ax2.get_legend_handles_labels()
+h2, l2 = ax2_tp.get_legend_handles_labels()
+ax2.legend(h1 + h2, l1 + l2, fontsize=8, loc="upper left")
 
 fig.tight_layout()
 fig.savefig(PLOTS / "multiturn_apc.png", bbox_inches="tight")
