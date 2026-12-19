@@ -81,9 +81,9 @@ for ax, c in zip(axes_flat, cs_grid):
     ts_on,  v_on  = load_turns("exp5_fp8kv_aot",         c, "p95_ttft_ms")
 
     if ts_off:
-        ax.plot(ts_off, v_off, label="Exp 6: APC OFF", color="#e67e22", linestyle="--", marker="o", linewidth=2.2, markersize=6)
+        ax.plot(ts_off, v_off, label="APC OFF", color="#e67e22", linestyle="--", marker="o", linewidth=2.2, markersize=6)
     if ts_on:
-        ax.plot(ts_on,  v_on,  label="Exp 5: APC ON",  color="#0b6e4f", linestyle="-",  marker="D", linewidth=2.4, markersize=6)
+        ax.plot(ts_on,  v_on,  label="APC ON",  color="#0b6e4f", linestyle="-",  marker="D", linewidth=2.4, markersize=6)
 
     ax.axhline(1000, color="#ff0033", linestyle="-.", linewidth=2.0, label="1s target", zorder=4)
     ax.set_title(f"C = {c}", fontweight="bold")
@@ -95,7 +95,7 @@ for ax, c in zip(axes_flat, cs_grid):
     ax.legend(fontsize=8.5, loc="best")
 
 axes_flat[5].axis("off")
-fig.suptitle("Multi-Turn Prefix Caching (FP8 KV + mode:3 + MTP k=4): TTFT P95 (C = 16–128)", fontsize=13, fontweight="bold")
+#fig.suptitle("Multi-Turn Prefix Caching (FP8 KV + mode:3 + MTP k=4): TTFT P95 (C = 16–128)", fontsize=13, fontweight="bold")
 fig.tight_layout()
 fig.savefig(PLOTS / "multiturn_apc_off_vs_on.png", bbox_inches="tight")
 plt.close(fig)
@@ -123,10 +123,10 @@ for b, v in zip(bars, t4_ttfts):
     lbl = f"{v/1000:.2f}s" if v >= 1000 else f"{v:.0f}ms"
     ax1.text(b.get_x() + b.get_width()/2, v + 220, lbl, ha="center", va="bottom", fontsize=8.5, fontweight="bold")
 
-ax1.set_title("Exp 5 (FP8 KV + mode:3 + MTP k=4 + APC ON): Turn-4 Concurrency vs. TTFT P95 & Throughput", fontweight="bold")
+ax1.set_title("Exp 5 (FP8 KV + mode:3 + MTP k=4 + APC ON): Turn-4 Concurrency vs. TTFT_P95 & Throughput", fontweight="bold")
 ax1.set_xticks(x)
 ax1.set_xticklabels([f"C = {c}" for c in valid_cs])
-ax1.set_ylabel("Turn-4 TTFT P95 (ms) — lower is better")
+ax1.set_ylabel("Turn-4 TTFT P95 (ms)")
 ax1.set_ylim(0, max(t4_ttfts) * 1.18)
 ax1.grid(True, axis="y", alpha=0.3)
 
@@ -136,7 +136,7 @@ for xi, tp in zip(x, t4_tps):
     ax2.annotate(f"{tp:.0f}", (xi, tp), textcoords="offset points", xytext=(0, 9),
                  ha="center", fontsize=8.5, color="#08519c", fontweight="bold")
 
-ax2.set_ylabel("Turn-4 Output Throughput (out tok/s) — higher is better", color="#08519c")
+ax2.set_ylabel("Turn-4 Output Throughput (out tok/s)", color="#08519c")
 ax2.tick_params(axis="y", labelcolor="#08519c")
 ax2.set_ylim(0, max(t4_tps) * 1.38)
 

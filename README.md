@@ -124,7 +124,7 @@ Trajectories are extracted into JSONL format (`{"prompt": "..."}`) for `vllm ben
 
 ```text
 +-------------------------------------------------------------------+
-| Exp 6 (Base) — APC OFF (Full Scale `C = 8..128`, T1 -> T4)        |
+| Exp 4 (Base) — APC OFF (Full Scale `C = 8..128`, T1 -> T4)        |
 | What:    TP=2 + Chunk 16384 + MTP k=4, Prefix Caching OFF         |
 | Verdict: TTFT_P95 climbs T1->T4 across all Cs                     |
 +-------------------------------------------------------------------+
